@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>じゃんけん勝敗表</title>
-  <!-- iPhoneホーム画面アプリ化用メタタグ -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="じゃんけん表" />
@@ -105,11 +104,75 @@
       border-radius: 10px;
       font-size: 1rem;
     }
+    /* iOS Safariではみ出さない日付入力スタイル */
+    input[type="date"] {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      padding: 10px 12px;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      font-size: 1rem;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+      margin-bottom: 18px;
+    }
     table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
     th, td { padding: 10px 6px; text-align: center; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-size: 0.75rem; font-weight: 700; }
     td:first-child, th:first-child { text-align: left; font-weight: 700; }
     .loser-badge { color: var(--danger); font-weight: 700; }
+
+    /* カレンダー用スタイル */
+    .cal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .cal-month-label { font-weight: 700; font-size: 1rem; }
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      text-align: center;
+    }
+    .cal-weekday {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--muted);
+      padding-bottom: 4px;
+    }
+    .cal-day {
+      aspect-ratio: 1 / 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      position: relative;
+      border: 1.5px solid transparent;
+    }
+    .cal-day.empty { cursor: default; }
+    .cal-day.today { border-color: var(--border); background: #f8fafc; }
+    .cal-day.selected {
+      background: #eff6ff;
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .cal-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--primary);
+      margin-top: 2px;
+    }
+    .cal-day.has-match { font-weight: 800; }
+
     .history-item {
       display: flex;
       justify-content: space-between;
@@ -136,7 +199,7 @@
     <button class="btn-sm" onclick="toggleMemberEdit()">メンバー編集</button>
   </h1>
 
-  <!-- メンバー追加エリア（折りたたみ可） -->
+  <!-- メンバー編集 -->
   <div class="card" id="memberCard" style="display:none;">
     <div class="section-title">メンバーの追加・削除</div>
     <div class="add-row" style="margin-bottom: 12px;">
@@ -149,13 +212,19 @@
   <!-- 勝敗入力エリア -->
   <div class="card">
     <div class="section-title">
-      <span>① 参加者を選択</span>
+      <span>① 対戦日を選択</span>
+      <button class="btn-sm" onclick="setToday()">今日に戻す</button>
+    </div>
+    <input type="date" id="matchDateInput" />
+
+    <div class="section-title">
+      <span>② 参加者を選択</span>
       <button class="btn-sm" onclick="selectAllParticipants()">全員選択 / 解除</button>
     </div>
     <div class="chip-grid" id="participantChips" style="margin-bottom: 18px;"></div>
 
     <div class="section-title">
-      <span>② 敗者（負けた人）を選択</span>
+      <span>③ 敗者（負けた人）を選択</span>
     </div>
     <div class="chip-grid" id="loserChips" style="margin-bottom: 18px;"></div>
 
@@ -182,22 +251,69 @@
     </table>
   </div>
 
+  <!-- カレンダー -->
+  <div class="card">
+    <div class="section-title">
+      <span>📅 対戦カレンダー</span>
+      <button class="btn-sm" id="clearFilterBtn" style="display:none;" onclick="clearDateFilter()">全期間表示</button>
+    </div>
+    <div class="cal-header">
+      <button class="btn-sm" onclick="changeMonth(-1)">◀ 前月</button>
+      <span class="cal-month-label" id="calMonthLabel"></span>
+      <button class="btn-sm" onclick="changeMonth(1)">次月 ▶</button>
+    </div>
+    <div class="cal-grid" id="calendarGrid"></div>
+  </div>
+
   <!-- 履歴エリア -->
   <div class="card">
     <div class="section-title">
-      <span>🕒 最近の履歴</span>
+      <span id="historyTitle">🕒 最近の履歴</span>
       <button class="btn-sm" onclick="clearAllData()">全データ初期化</button>
     </div>
     <div id="historyList"></div>
   </div>
 
   <script>
-    // 初期データ（初回起動時用）
+    // ローカル日付文字列 (YYYY-MM-DD) を取得
+    function getTodayStr() {
+      const d = new Date();
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function formatDisplayDate(isoStr) {
+      if (!isoStr) return '';
+      const [y, m, d] = isoStr.split('-');
+      return `${Number(m)}/${Number(d)}`;
+    }
+
     let members = JSON.parse(localStorage.getItem('jk_members')) || ['自分', 'Aさん', 'Bさん', 'Cさん'];
     let matches = JSON.parse(localStorage.getItem('jk_matches')) || [];
 
+    // 既存データに matchDate がない場合のフォールバック補完
+    matches = matches.map(m => ({
+      ...m,
+      matchDate: m.matchDate || getTodayStr()
+    }));
+
     let selectedParticipants = new Set(members);
     let selectedLosers = new Set();
+
+    // カレンダー状態
+    const now = new Date();
+    let calYear = now.getFullYear();
+    let calMonth = now.getMonth(); // 0-11
+    let filterDate = null; // 'YYYY-MM-DD' または null
+
+    const dateInput = document.getElementById('matchDateInput');
+    dateInput.value = getTodayStr();
+
+    function setToday() {
+      dateInput.value = getTodayStr();
+    }
 
     function save() {
       localStorage.setItem('jk_members', JSON.stringify(members));
@@ -266,12 +382,20 @@
         alert('全員が敗者になることはできません');
         return;
       }
+      const chosenDate = dateInput.value || getTodayStr();
+      const timeStr = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+
       matches.unshift({
         id: Date.now(),
-        date: new Date().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        matchDate: chosenDate,
+        date: `${formatDisplayDate(chosenDate)} ${timeStr}`,
         participants: Array.from(selectedParticipants),
         losers: Array.from(selectedLosers)
       });
+
+      // 対戦日順にソート（新しい日付が上、同日なら登録が新しい順）
+      matches.sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.id - a.id);
+
       selectedLosers.clear();
       save();
       renderAll();
@@ -286,8 +410,37 @@
     function clearAllData() {
       if (!confirm('すべての勝敗履歴を削除しますか？')) return;
       matches = [];
+      filterDate = null;
       save();
       renderAll();
+    }
+
+    function changeMonth(diff) {
+      calMonth += diff;
+      if (calMonth < 0) {
+        calMonth = 11;
+        calYear--;
+      } else if (calMonth > 11) {
+        calMonth = 0;
+        calYear++;
+      }
+      renderCalendar();
+    }
+
+    function toggleDateFilter(dateStr) {
+      filterDate = (filterDate === dateStr) ? null : dateStr;
+      // 日付をタップしたら入力欄の日付もその日に合わせておくと連続入力が楽になる
+      if (filterDate) {
+        dateInput.value = filterDate;
+      }
+      renderCalendar();
+      renderHistory();
+    }
+
+    function clearDateFilter() {
+      filterDate = null;
+      renderCalendar();
+      renderHistory();
     }
 
     function renderMemberManage() {
@@ -351,13 +504,67 @@
       }).join('');
     }
 
+    function renderCalendar() {
+      document.getElementById('calMonthLabel').textContent = `${calYear}年 ${calMonth + 1}月`;
+      document.getElementById('clearFilterBtn').style.display = filterDate ? 'inline-block' : 'none';
+
+      // 対戦がある日付のセットを作成
+      const matchDates = new Set(matches.map(m => m.matchDate));
+      const todayStr = getTodayStr();
+
+      const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+      let html = weekdays.map(w => `<div class="cal-weekday">${w}</div>`).join('');
+
+      const firstDay = new Date(calYear, calMonth, 1).getDay();
+      const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+
+      for (let i = 0; i < firstDay; i++) {
+        html += `<div class="cal-day empty"></div>`;
+      }
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const hasMatch = matchDates.has(dateStr);
+        const isSelected = filterDate === dateStr;
+        const isToday = todayStr === dateStr;
+
+        const classes = [
+          'cal-day',
+          hasMatch ? 'has-match' : '',
+          isSelected ? 'selected' : '',
+          isToday ? 'today' : ''
+        ].filter(Boolean).join(' ');
+
+        html += `
+          <div class="${classes}" onclick="toggleDateFilter('${dateStr}')">
+            <span>${d}</span>
+            ${hasMatch ? '<span class="cal-dot"></span>' : ''}
+          </div>
+        `;
+      }
+
+      document.getElementById('calendarGrid').innerHTML = html;
+    }
+
     function renderHistory() {
       const container = document.getElementById('historyList');
-      if (matches.length === 0) {
-        container.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;">まだ記録がありません</div>';
+      const titleEl = document.getElementById('historyTitle');
+
+      const targetMatches = filterDate
+        ? matches.filter(m => m.matchDate === filterDate)
+        : matches;
+
+      titleEl.textContent = filterDate
+        ? `🕒 ${formatDisplayDate(filterDate)} の履歴（${targetMatches.length}戦）`
+        : '🕒 最近の履歴';
+
+      if (targetMatches.length === 0) {
+        container.innerHTML = `<div style="color:var(--muted);font-size:0.85rem;">${filterDate ? 'この日の記録はありません' : 'まだ記録がありません'}</div>`;
         return;
       }
-      container.innerHTML = matches.slice(0, 20).map(m => `
+
+      const listToShow = filterDate ? targetMatches : targetMatches.slice(0, 20);
+      container.innerHTML = listToShow.map(m => `
         <div class="history-item">
           <div>
             <div style="font-size:0.75rem;color:var(--muted);">${m.date}（参加: ${m.participants.join(', ')}）</div>
@@ -372,6 +579,7 @@
       renderMemberManage();
       renderChips();
       renderStats();
+      renderCalendar();
       renderHistory();
     }
 
