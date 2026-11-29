@@ -127,12 +127,16 @@
       margin-bottom: 12px;
       text-align: center;
     }
-    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
-    th, td { padding: 10px 4px; text-align: center; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-size: 0.72rem; font-weight: 700; }
-    td:first-child, th:first-child { text-align: left; font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { padding: 10px 2px; text-align: center; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 0.68rem; font-weight: 700; white-space: nowrap; }
+    td:first-child, th:first-child { text-align: left; font-weight: 700; padding-left: 2px; }
+    td:last-child, th:last-child { text-align: right; padding-right: 2px; }
     .loser-badge { color: var(--danger); font-weight: 700; }
-    .amount-cell { font-weight: 700; color: var(--text); }
+    .winner-badge { color: var(--primary); font-weight: 700; }
+    .balance-plus { color: var(--primary); font-weight: 700; }
+    .balance-minus { color: var(--danger); font-weight: 700; }
+    .balance-zero { color: var(--muted); font-weight: 600; }
 
     /* カレンダー用スタイル */
     .cal-header {
@@ -245,7 +249,7 @@
   <!-- 集計テーブル -->
   <div class="card">
     <div class="section-title">
-      <span>📊 成績一覧（奢り金額順）</span>
+      <span>📊 成績一覧（収支順）</span>
       <span id="totalMatchesLabel">全0戦</span>
     </div>
     <table>
@@ -254,8 +258,9 @@
           <th>名前</th>
           <th>参加</th>
           <th>負け</th>
-          <th>奢り数</th>
-          <th>奢り金額</th>
+          <th>奢り</th>
+          <th>奢られ</th>
+          <th>奢られ−奢り</th>
         </tr>
       </thead>
       <tbody id="statsBody"></tbody>
@@ -488,34 +493,56 @@
 
     function renderStats() {
       const stats = {};
-      members.forEach(m => stats[m] = { name: m, games: 0, losses: 0, cups: 0 });
+      members.forEach(m => stats[m] = { name: m, games: 0, losses: 0, treatedCups: 0, receivedCups: 0 });
 
       matches.forEach(match => {
-        match.participants.forEach(p => {
-          if (!stats[p]) stats[p] = { name: p, games: 0, losses: 0, cups: 0 };
-          stats[p].games++;
-        });
+        const loserSet = new Set(match.losers);
         const treatCupsPerLoser = Math.max(0, match.participants.length - match.losers.length);
-        match.losers.forEach(l => {
-          if (!stats[l]) stats[l] = { name: l, games: 0, losses: 0, cups: 0 };
-          stats[l].losses++;
-          stats[l].cups += treatCupsPerLoser;
+
+        match.participants.forEach(p => {
+          if (!stats[p]) stats[p] = { name: p, games: 0, losses: 0, treatedCups: 0, receivedCups: 0 };
+          stats[p].games++;
+
+          if (loserSet.has(p)) {
+            stats[p].losses++;
+            stats[p].treatedCups += treatCupsPerLoser;
+          } else {
+            // 敗者以外の参加者は1杯奢られる
+            stats[p].receivedCups += 1;
+          }
         });
       });
 
-      const list = Object.values(stats).sort((a, b) => b.cups - a.cups || b.losses - a.losses || b.games - a.games);
-      const totalCups = list.reduce((sum, s) => sum + s.cups, 0);
+      // 収支（奢られた金額 - 奢り金額）が高い順に並び替え
+      const list = Object.values(stats).sort((a, b) => {
+        const balA = (a.receivedCups - a.treatedCups) * COFFEE_PRICE;
+        const balB = (b.receivedCups - b.treatedCups) * COFFEE_PRICE;
+        return balB - balA || b.games - a.games;
+      });
+
+      const totalCups = list.reduce((sum, s) => sum + s.treatedCups, 0);
       document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦 / 計${totalCups}杯`;
 
       document.getElementById('statsBody').innerHTML = list.map(s => {
-        const amount = s.cups * COFFEE_PRICE;
+        const balance = (s.receivedCups - s.treatedCups) * COFFEE_PRICE;
+        let balClass = 'balance-zero';
+        let balText = '0円';
+        if (balance > 0) {
+          balClass = 'balance-plus';
+          balText = `+${balance.toLocaleString()}円`;
+        } else if (balance < 0) {
+          balClass = 'balance-minus';
+          balText = `${balance.toLocaleString()}円`;
+        }
+
         return `
           <tr>
             <td>${s.name}</td>
             <td>${s.games}</td>
             <td class="loser-badge">${s.losses}</td>
-            <td>${s.cups}杯</td>
-            <td class="amount-cell">${amount.toLocaleString()}円</td>
+            <td>${s.treatedCups}杯</td>
+            <td class="winner-badge">${s.receivedCups}杯</td>
+            <td class="${balClass}">${balText}</td>
           </tr>
         `;
       }).join('');
