@@ -121,11 +121,18 @@
       color: var(--text);
       margin-bottom: 18px;
     }
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    th, td { padding: 10px 6px; text-align: center; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-size: 0.75rem; font-weight: 700; }
+    .preview-note {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 12px;
+      text-align: center;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { padding: 10px 4px; text-align: center; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 0.72rem; font-weight: 700; }
     td:first-child, th:first-child { text-align: left; font-weight: 700; }
     .loser-badge { color: var(--danger); font-weight: 700; }
+    .amount-cell { font-weight: 700; color: var(--text); }
 
     /* カレンダー用スタイル */
     .cal-header {
@@ -198,7 +205,7 @@
 <body>
 
   <h1>
-    <span>✊✌️🖐 じゃんけん勝敗表</span>
+    <span>☕ じゃんけん勝敗表</span>
     <button class="btn-sm" onclick="toggleMemberEdit()">メンバー編集</button>
   </h1>
 
@@ -227,17 +234,18 @@
     <div class="chip-grid" id="participantChips" style="margin-bottom: 18px;"></div>
 
     <div class="section-title">
-      <span>③ 敗者（負けた人）を選択</span>
+      <span>③ 敗者（1人選択・残り全員に190円奢り）</span>
     </div>
-    <div class="chip-grid" id="loserChips" style="margin-bottom: 18px;"></div>
+    <div class="chip-grid" id="loserChips" style="margin-bottom: 14px;"></div>
 
+    <div class="preview-note" id="treatPreview">参加者と敗者を選択してください</div>
     <button class="btn btn-primary" id="submitBtn" onclick="recordMatch()" disabled>結果を記録する</button>
   </div>
 
   <!-- 集計テーブル -->
   <div class="card">
     <div class="section-title">
-      <span>📊 成績一覧（負け数順）</span>
+      <span>📊 成績一覧（奢り金額順）</span>
       <span id="totalMatchesLabel">全0戦</span>
     </div>
     <table>
@@ -245,9 +253,9 @@
         <tr>
           <th>名前</th>
           <th>参加</th>
-          <th>勝ち</th>
           <th>負け</th>
-          <th>負け率</th>
+          <th>奢り数</th>
+          <th>奢り金額</th>
         </tr>
       </thead>
       <tbody id="statsBody"></tbody>
@@ -278,7 +286,8 @@
   </div>
 
   <script>
-    // ローカル日付文字列 (YYYY-MM-DD) を取得
+    const COFFEE_PRICE = 190;
+
     function getTodayStr() {
       const d = new Date();
       const y = d.getFullYear();
@@ -296,7 +305,6 @@
     let members = JSON.parse(localStorage.getItem('jk_members')) || ['馬目', '古里', '白楽', '清田'];
     let matches = JSON.parse(localStorage.getItem('jk_matches')) || [];
 
-    // 既存データに matchDate がない場合のフォールバック補完
     matches = matches.map(m => ({
       ...m,
       matchDate: m.matchDate || getTodayStr()
@@ -305,11 +313,10 @@
     let selectedParticipants = new Set(members);
     let selectedLosers = new Set();
 
-    // カレンダー状態
     const now = new Date();
     let calYear = now.getFullYear();
-    let calMonth = now.getMonth(); // 0-11
-    let filterDate = null; // 'YYYY-MM-DD' または null
+    let calMonth = now.getMonth();
+    let filterDate = null;
 
     const dateInput = document.getElementById('matchDateInput');
     dateInput.value = getTodayStr();
@@ -369,22 +376,19 @@
       renderChips();
     }
 
+    // 敗者は1人だけ選択（タップで切り替え）
     function toggleLoser(name) {
       if (!selectedParticipants.has(name)) return;
       if (selectedLosers.has(name)) {
-        selectedLosers.delete(name);
+        selectedLosers.clear();
       } else {
-        selectedLosers.add(name);
+        selectedLosers = new Set([name]);
       }
       renderChips();
     }
 
     function recordMatch() {
-      if (selectedParticipants.size < 2 || selectedLosers.size === 0) return;
-      if (selectedLosers.size >= selectedParticipants.size) {
-        alert('全員が敗者になることはできません');
-        return;
-      }
+      if (selectedParticipants.size < 2 || selectedLosers.size !== 1) return;
       const chosenDate = dateInput.value || getTodayStr();
       const timeStr = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
 
@@ -396,7 +400,6 @@
         losers: Array.from(selectedLosers)
       });
 
-      // 対戦日順にソート（新しい日付が上、同日なら登録が新しい順）
       matches.sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.id - a.id);
 
       selectedLosers.clear();
@@ -432,7 +435,6 @@
 
     function toggleDateFilter(dateStr) {
       filterDate = (filterDate === dateStr) ? null : dateStr;
-      // 日付をタップしたら入力欄の日付もその日に合わせておくと連続入力が楽になる
       if (filterDate) {
         dateInput.value = filterDate;
       }
@@ -456,6 +458,7 @@
     function renderChips() {
       const pContainer = document.getElementById('participantChips');
       const lContainer = document.getElementById('loserChips');
+      const previewEl = document.getElementById('treatPreview');
 
       pContainer.innerHTML = members.map(m => {
         const active = selectedParticipants.has(m) ? 'selected-participant' : '';
@@ -470,38 +473,49 @@
       }).join('');
 
       const btn = document.getElementById('submitBtn');
-      const valid = selectedParticipants.size >= 2 && selectedLosers.size >= 1 && selectedLosers.size < selectedParticipants.size;
+      const valid = selectedParticipants.size >= 2 && selectedLosers.size === 1;
       btn.disabled = !valid;
+
+      if (valid) {
+        const loserName = Array.from(selectedLosers)[0];
+        const cups = selectedParticipants.size - 1;
+        const cost = cups * COFFEE_PRICE;
+        previewEl.innerHTML = `<span class="loser-badge">${loserName}</span> が ${cups}杯（<strong>${cost.toLocaleString()}円</strong>）奢り`;
+      } else {
+        previewEl.textContent = '参加者（2人以上）と敗者（1人）を選択してください';
+      }
     }
 
     function renderStats() {
       const stats = {};
-      members.forEach(m => stats[m] = { name: m, games: 0, losses: 0 });
+      members.forEach(m => stats[m] = { name: m, games: 0, losses: 0, cups: 0 });
 
       matches.forEach(match => {
         match.participants.forEach(p => {
-          if (!stats[p]) stats[p] = { name: p, games: 0, losses: 0 };
+          if (!stats[p]) stats[p] = { name: p, games: 0, losses: 0, cups: 0 };
           stats[p].games++;
         });
+        const treatCupsPerLoser = Math.max(0, match.participants.length - match.losers.length);
         match.losers.forEach(l => {
-          if (!stats[l]) stats[l] = { name: l, games: 0, losses: 0 };
+          if (!stats[l]) stats[l] = { name: l, games: 0, losses: 0, cups: 0 };
           stats[l].losses++;
+          stats[l].cups += treatCupsPerLoser;
         });
       });
 
-      const list = Object.values(stats).sort((a, b) => b.losses - a.losses || b.games - a.games);
-      document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦`;
+      const list = Object.values(stats).sort((a, b) => b.cups - a.cups || b.losses - a.losses || b.games - a.games);
+      const totalCups = list.reduce((sum, s) => sum + s.cups, 0);
+      document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦 / 計${totalCups}杯`;
 
       document.getElementById('statsBody').innerHTML = list.map(s => {
-        const wins = s.games - s.losses;
-        const lossRate = s.games > 0 ? Math.round((s.losses / s.games) * 100) : 0;
+        const amount = s.cups * COFFEE_PRICE;
         return `
           <tr>
             <td>${s.name}</td>
             <td>${s.games}</td>
-            <td>${wins}</td>
             <td class="loser-badge">${s.losses}</td>
-            <td>${lossRate}%</td>
+            <td>${s.cups}杯</td>
+            <td class="amount-cell">${amount.toLocaleString()}円</td>
           </tr>
         `;
       }).join('');
@@ -511,7 +525,6 @@
       document.getElementById('calMonthLabel').textContent = `${calYear}年 ${calMonth + 1}月`;
       document.getElementById('clearFilterBtn').style.display = filterDate ? 'inline-block' : 'none';
 
-      // 対戦がある日付のセットを作成
       const matchDates = new Set(matches.map(m => m.matchDate));
       const todayStr = getTodayStr();
 
@@ -567,15 +580,19 @@
       }
 
       const listToShow = filterDate ? targetMatches : targetMatches.slice(0, 20);
-      container.innerHTML = listToShow.map(m => `
-        <div class="history-item">
-          <div>
-            <div style="font-size:0.75rem;color:var(--muted);">${m.date}（参加: ${m.participants.join(', ')}）</div>
-            <div>敗者: <span class="loser-badge">${m.losers.join(', ')}</span></div>
+      container.innerHTML = listToShow.map(m => {
+        const cups = Math.max(0, m.participants.length - m.losers.length);
+        const cost = cups * COFFEE_PRICE;
+        return `
+          <div class="history-item">
+            <div>
+              <div style="font-size:0.75rem;color:var(--muted);">${m.date}（参加: ${m.participants.join(', ')}）</div>
+              <div>敗者: <span class="loser-badge">${m.losers.join(', ')}</span>（${cups}杯 / ${cost.toLocaleString()}円）</div>
+            </div>
+            <button class="del-btn" onclick="deleteMatch(${m.id})">削除</button>
           </div>
-          <button class="del-btn" onclick="deleteMatch(${m.id})">削除</button>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     function renderAll() {
