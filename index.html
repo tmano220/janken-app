@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>じゃんけん勝敗表</title>
+  <!-- iPhoneホーム画面アプリ化用メタタグ -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="じゃんけん表" />
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    :root {
+      --primary: #2563eb;
+      --danger: #ef4444;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 16px 16px 80px;
+      max-width: 600px;
+      margin-inline: auto;
+    }
+    h1 { font-size: 1.25rem; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+    .card {
+      background: var(--card);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      border: 1px solid var(--border);
+    }
+    .section-title {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .chip-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1.5px solid var(--border);
+      background: #fff;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+      transition: 0.1s;
+    }
+    .chip.selected-participant {
+      background: #eff6ff;
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .chip.selected-loser {
+      background: #fef2f2;
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    .chip.disabled {
+      opacity: 0.35;
+      pointer-events: none;
+    }
+    .btn {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 0.75rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #f1f5f9;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .add-row { display: flex; gap: 8px; }
+    input[type="text"] {
+      flex: 1;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 1rem;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { padding: 10px 6px; text-align: center; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 0.75rem; font-weight: 700; }
+    td:first-child, th:first-child { text-align: left; font-weight: 700; }
+    .loser-badge { color: var(--danger); font-weight: 700; }
+    .history-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.85rem;
+    }
+    .history-item:last-child { border-bottom: none; }
+    .del-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 0.85rem;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>
+    <span>✊✌️🖐 じゃんけん勝敗表</span>
+    <button class="btn-sm" onclick="toggleMemberEdit()">メンバー編集</button>
+  </h1>
+
+  <!-- メンバー追加エリア（折りたたみ可） -->
+  <div class="card" id="memberCard" style="display:none;">
+    <div class="section-title">メンバーの追加・削除</div>
+    <div class="add-row" style="margin-bottom: 12px;">
+      <input type="text" id="newMemberInput" placeholder="名前を入力（例：田中）" />
+      <button class="btn-sm" style="background:var(--primary);color:#fff;padding:0 16px;font-size:0.9rem;" onclick="addMember()">追加</button>
+    </div>
+    <div class="chip-grid" id="memberManageList"></div>
+  </div>
+
+  <!-- 勝敗入力エリア -->
+  <div class="card">
+    <div class="section-title">
+      <span>① 参加者を選択</span>
+      <button class="btn-sm" onclick="selectAllParticipants()">全員選択 / 解除</button>
+    </div>
+    <div class="chip-grid" id="participantChips" style="margin-bottom: 18px;"></div>
+
+    <div class="section-title">
+      <span>② 敗者（負けた人）を選択</span>
+    </div>
+    <div class="chip-grid" id="loserChips" style="margin-bottom: 18px;"></div>
+
+    <button class="btn btn-primary" id="submitBtn" onclick="recordMatch()" disabled>結果を記録する</button>
+  </div>
+
+  <!-- 集計テーブル -->
+  <div class="card">
+    <div class="section-title">
+      <span>📊 成績一覧（負け数順）</span>
+      <span id="totalMatchesLabel">全0戦</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>名前</th>
+          <th>参加</th>
+          <th>勝ち</th>
+          <th>負け</th>
+          <th>負け率</th>
+        </tr>
+      </thead>
+      <tbody id="statsBody"></tbody>
+    </table>
+  </div>
+
+  <!-- 履歴エリア -->
+  <div class="card">
+    <div class="section-title">
+      <span>🕒 最近の履歴</span>
+      <button class="btn-sm" onclick="clearAllData()">全データ初期化</button>
+    </div>
+    <div id="historyList"></div>
+  </div>
+
+  <script>
+    // 初期データ（初回起動時用）
+    let members = JSON.parse(localStorage.getItem('jk_members')) || ['自分', 'Aさん', 'Bさん', 'Cさん'];
+    let matches = JSON.parse(localStorage.getItem('jk_matches')) || [];
+
+    let selectedParticipants = new Set(members);
+    let selectedLosers = new Set();
+
+    function save() {
+      localStorage.setItem('jk_members', JSON.stringify(members));
+      localStorage.setItem('jk_matches', JSON.stringify(matches));
+    }
+
+    function toggleMemberEdit() {
+      const el = document.getElementById('memberCard');
+      el.style.display = el.style.display === 'none' ? 'block' : 'none';
+      renderMemberManage();
+    }
+
+    function addMember() {
+      const input = document.getElementById('newMemberInput');
+      const name = input.value.trim();
+      if (!name || members.includes(name)) return;
+      members.push(name);
+      selectedParticipants.add(name);
+      input.value = '';
+      save();
+      renderAll();
+    }
+
+    function removeMember(name) {
+      if (!confirm(`「${name}」をメンバーから削除しますか？（過去の履歴は残ります）`)) return;
+      members = members.filter(m => m !== name);
+      selectedParticipants.delete(name);
+      selectedLosers.delete(name);
+      save();
+      renderAll();
+    }
+
+    function toggleParticipant(name) {
+      if (selectedParticipants.has(name)) {
+        selectedParticipants.delete(name);
+        selectedLosers.delete(name);
+      } else {
+        selectedParticipants.add(name);
+      }
+      renderChips();
+    }
+
+    function selectAllParticipants() {
+      if (selectedParticipants.size === members.length) {
+        selectedParticipants.clear();
+        selectedLosers.clear();
+      } else {
+        selectedParticipants = new Set(members);
+      }
+      renderChips();
+    }
+
+    function toggleLoser(name) {
+      if (!selectedParticipants.has(name)) return;
+      if (selectedLosers.has(name)) {
+        selectedLosers.delete(name);
+      } else {
+        selectedLosers.add(name);
+      }
+      renderChips();
+    }
+
+    function recordMatch() {
+      if (selectedParticipants.size < 2 || selectedLosers.size === 0) return;
+      if (selectedLosers.size >= selectedParticipants.size) {
+        alert('全員が敗者になることはできません');
+        return;
+      }
+      matches.unshift({
+        id: Date.now(),
+        date: new Date().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        participants: Array.from(selectedParticipants),
+        losers: Array.from(selectedLosers)
+      });
+      selectedLosers.clear();
+      save();
+      renderAll();
+    }
+
+    function deleteMatch(id) {
+      matches = matches.filter(m => m.id !== id);
+      save();
+      renderAll();
+    }
+
+    function clearAllData() {
+      if (!confirm('すべての勝敗履歴を削除しますか？')) return;
+      matches = [];
+      save();
+      renderAll();
+    }
+
+    function renderMemberManage() {
+      const container = document.getElementById('memberManageList');
+      container.innerHTML = members.map(m => `
+        <div class="chip" onclick="removeMember('${m}')">${m} ✕</div>
+      `).join('');
+    }
+
+    function renderChips() {
+      const pContainer = document.getElementById('participantChips');
+      const lContainer = document.getElementById('loserChips');
+
+      pContainer.innerHTML = members.map(m => {
+        const active = selectedParticipants.has(m) ? 'selected-participant' : '';
+        return `<div class="chip ${active}" onclick="toggleParticipant('${m}')">${m}</div>`;
+      }).join('');
+
+      lContainer.innerHTML = members.map(m => {
+        const isParticipant = selectedParticipants.has(m);
+        const isLoser = selectedLosers.has(m);
+        const cls = !isParticipant ? 'disabled' : (isLoser ? 'selected-loser' : '');
+        return `<div class="chip ${cls}" onclick="toggleLoser('${m}')">${m}</div>`;
+      }).join('');
+
+      const btn = document.getElementById('submitBtn');
+      const valid = selectedParticipants.size >= 2 && selectedLosers.size >= 1 && selectedLosers.size < selectedParticipants.size;
+      btn.disabled = !valid;
+    }
+
+    function renderStats() {
+      const stats = {};
+      members.forEach(m => stats[m] = { name: m, games: 0, losses: 0 });
+
+      matches.forEach(match => {
+        match.participants.forEach(p => {
+          if (!stats[p]) stats[p] = { name: p, games: 0, losses: 0 };
+          stats[p].games++;
+        });
+        match.losers.forEach(l => {
+          if (!stats[l]) stats[l] = { name: l, games: 0, losses: 0 };
+          stats[l].losses++;
+        });
+      });
+
+      const list = Object.values(stats).sort((a, b) => b.losses - a.losses || b.games - a.games);
+      document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦`;
+
+      document.getElementById('statsBody').innerHTML = list.map(s => {
+        const wins = s.games - s.losses;
+        const lossRate = s.games > 0 ? Math.round((s.losses / s.games) * 100) : 0;
+        return `
+          <tr>
+            <td>${s.name}</td>
+            <td>${s.games}</td>
+            <td>${wins}</td>
+            <td class="loser-badge">${s.losses}</td>
+            <td>${lossRate}%</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderHistory() {
+      const container = document.getElementById('historyList');
+      if (matches.length === 0) {
+        container.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;">まだ記録がありません</div>';
+        return;
+      }
+      container.innerHTML = matches.slice(0, 20).map(m => `
+        <div class="history-item">
+          <div>
+            <div style="font-size:0.75rem;color:var(--muted);">${m.date}（参加: ${m.participants.join(', ')}）</div>
+            <div>敗者: <span class="loser-badge">${m.losers.join(', ')}</span></div>
+          </div>
+          <button class="del-btn" onclick="deleteMatch(${m.id})">削除</button>
+        </div>
+      `).join('');
+    }
+
+    function renderAll() {
+      renderMemberManage();
+      renderChips();
+      renderStats();
+      renderHistory();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>
