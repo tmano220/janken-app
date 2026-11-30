@@ -127,6 +127,37 @@
       margin-bottom: 12px;
       text-align: center;
     }
+
+    /* グラフ用スタイル */
+    .chart-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      margin-bottom: 10px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .chart-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+    .chart-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
     table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
     th, td { padding: 10px 2px; text-align: center; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-size: 0.68rem; font-weight: 700; white-space: nowrap; }
@@ -246,6 +277,16 @@
     <button class="btn btn-primary" id="submitBtn" onclick="recordMatch()" disabled>結果を記録する</button>
   </div>
 
+  <!-- 収支推移グラフ -->
+  <div class="card">
+    <div class="section-title">
+      <span>📈 収支推移（奢られ − 奢り）</span>
+      <span style="font-size:0.72rem;font-weight:500;">日付ごとの累計額</span>
+    </div>
+    <div class="chart-legend" id="chartLegend"></div>
+    <div class="chart-wrap" id="balanceChartContainer"></div>
+  </div>
+
   <!-- 集計テーブル -->
   <div class="card">
     <div class="section-title">
@@ -292,6 +333,16 @@
 
   <script>
     const COFFEE_PRICE = 190;
+    const LINE_COLORS = [
+      '#2563eb', // 青
+      '#ef4444', // 赤
+      '#10b981', // 緑
+      '#f59e0b', // オレンジ
+      '#8b5cf6', // 紫
+      '#ec4899', // ピンク
+      '#06b6d4', // シアン
+      '#64748b'  // スレート
+    ];
 
     function getTodayStr() {
       const d = new Date();
@@ -381,7 +432,6 @@
       renderChips();
     }
 
-    // 敗者は1人だけ選択（タップで切り替え）
     function toggleLoser(name) {
       if (!selectedParticipants.has(name)) return;
       if (selectedLosers.has(name)) {
@@ -491,6 +541,167 @@
       }
     }
 
+    // 滑らかな曲線（Catmull-Rom / 3次ベジェ）のSVGパスを生成
+    function createSmoothPath(points) {
+      if (points.length === 0) return '';
+      if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+      let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+      for (let i = 0; i < points.length - 1; i++) {
+        const p0 = points[i === 0 ? i : i - 1];
+        const p1 = points[i];
+        const p2 = points[i + 1];
+        const p3 = points[i + 2 < points.length ? i + 2 : i + 1];
+
+        const cp1x = p1.x + (p2.x - p0.x) / 6;
+        const cp1y = p1.y + (p2.y - p0.y) / 6;
+        const cp2x = p2.x - (p3.x - p1.x) / 6;
+        const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+        d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+      }
+      return d;
+    }
+
+    function renderChart() {
+      const legendEl = document.getElementById('chartLegend');
+      const containerEl = document.getElementById('balanceChartContainer');
+
+      // 表示対象メンバー（現在のmembers + 過去履歴にいる人）
+      const allNames = [...members];
+      matches.forEach(m => {
+        m.participants.forEach(p => {
+          if (!allNames.includes(p)) allNames.push(p);
+        });
+      });
+
+      // 凡例を表示
+      legendEl.innerHTML = allNames.map((name, idx) => {
+        const color = LINE_COLORS[idx % LINE_COLORS.length];
+        return `<div class="legend-item"><span class="legend-dot" style="background:${color};"></span><span>${name}</span></div>`;
+      }).join('');
+
+      if (matches.length === 0) {
+        containerEl.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;text-align:center;padding:24px 0;">記録を追加すると推移グラフが表示されます</div>';
+        return;
+      }
+
+      // 日付昇順（古い順）にユニークな日付リストを作成
+      const uniqueDates = Array.from(new Set(matches.map(m => m.matchDate))).sort();
+
+      // 日付ごとの各メンバーの累計収支を計算
+      const cumulative = {};
+      allNames.forEach(name => cumulative[name] = 0);
+
+      const series = {};
+      allNames.forEach(name => series[name] = []);
+
+      uniqueDates.forEach(dateStr => {
+        const dayMatches = matches.filter(m => m.matchDate === dateStr);
+        dayMatches.forEach(match => {
+          const loserSet = new Set(match.losers);
+          const treatCups = Math.max(0, match.participants.length - match.losers.length);
+          match.participants.forEach(p => {
+            if (loserSet.has(p)) {
+              cumulative[p] -= treatCups * COFFEE_PRICE;
+            } else {
+              cumulative[p] += COFFEE_PRICE;
+            }
+          });
+        });
+
+        allNames.forEach(name => {
+          series[name].push(cumulative[name]);
+        });
+      });
+
+      // Y軸の最小・最大を算出（必ず0を含むようにする）
+      let minVal = 0;
+      let maxVal = 0;
+      allNames.forEach(name => {
+        series[name].forEach(v => {
+          if (v < minVal) minVal = v;
+          if (v > maxVal) maxVal = v;
+        });
+      });
+
+      // 上下に少し余白を持たせる（190円単位または最低±380円幅）
+      const padStep = COFFEE_PRICE;
+      minVal = Math.min(-padStep, Math.floor(minVal / padStep) * padStep);
+      maxVal = Math.max(padStep, Math.ceil(maxVal / padStep) * padStep);
+      const valRange = maxVal - minVal || 1;
+
+      const svgW = 540;
+      const svgH = 230;
+      const padL = 54;
+      const padR = 20;
+      const padT = 18;
+      const padB = 34;
+      const plotW = svgW - padL - padR;
+      const plotH = svgH - padT - padB;
+
+      const getX = (idx) => {
+        if (uniqueDates.length === 1) return padL + plotW / 2;
+        return padL + (idx / (uniqueDates.length - 1)) * plotW;
+      };
+      const getY = (val) => padT + ((maxVal - val) / valRange) * plotH;
+
+      // Y軸目盛り（最大・0・最小、および中間）
+      const yTicks = Array.from(new Set([maxVal, Math.round(maxVal / 2), 0, Math.round(minVal / 2), minVal]));
+      let gridSvg = '';
+      yTicks.forEach(tick => {
+        const y = getY(tick);
+        const isZero = tick === 0;
+        const stroke = isZero ? '#94a3b8' : '#e2e8f0';
+        const dash = isZero ? '4,3' : 'none';
+        const label = tick > 0 ? `+${tick}` : `${tick}`;
+        gridSvg += `
+          <line x1="${padL}" y1="${y.toFixed(1)}" x2="${svgW - padR}" y2="${y.toFixed(1)}" stroke="${stroke}" stroke-width="${isZero ? 1.4 : 1}" stroke-dasharray="${dash}" />
+          <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#64748b" font-family="-apple-system, sans-serif">${label}円</text>
+        `;
+      });
+
+      // X軸ラベル（日付）
+      const maxLabels = 6;
+      const step = Math.max(1, Math.ceil(uniqueDates.length / maxLabels));
+      let xAxisSvg = '';
+      uniqueDates.forEach((d, idx) => {
+        if (idx % step === 0 || idx === uniqueDates.length - 1) {
+          const x = getX(idx);
+          xAxisSvg += `
+            <text x="${x.toFixed(1)}" y="${svgH - 8}" text-anchor="middle" font-size="11" fill="#64748b" font-family="-apple-system, sans-serif">${formatDisplayDate(d)}</text>
+          `;
+        }
+      });
+
+      // 各メンバーの曲線とデータ点
+      let linesSvg = '';
+      allNames.forEach((name, mIdx) => {
+        const color = LINE_COLORS[mIdx % LINE_COLORS.length];
+        const pts = series[name].map((val, dIdx) => ({
+          x: getX(dIdx),
+          y: getY(val),
+          val
+        }));
+
+        if (pts.length >= 2) {
+          const pathD = createSmoothPath(pts);
+          linesSvg += `<path d="${pathD}" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />`;
+        }
+
+        pts.forEach(pt => {
+          linesSvg += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4" fill="${color}" stroke="#ffffff" stroke-width="1.5" />`;
+        });
+      });
+
+      containerEl.innerHTML = `
+        <svg class="chart-svg" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg">
+          ${gridSvg}
+          ${xAxisSvg}
+          ${linesSvg}
+        </svg>
+      `;
+    }
+
     function renderStats() {
       const stats = {};
       members.forEach(m => stats[m] = { name: m, games: 0, losses: 0, treatedCups: 0, receivedCups: 0 });
@@ -507,13 +718,11 @@
             stats[p].losses++;
             stats[p].treatedCups += treatCupsPerLoser;
           } else {
-            // 敗者以外の参加者は1杯奢られる
             stats[p].receivedCups += 1;
           }
         });
       });
 
-      // 収支（奢られた金額 - 奢り金額）が高い順に並び替え
       const list = Object.values(stats).sort((a, b) => {
         const balA = (a.receivedCups - a.treatedCups) * COFFEE_PRICE;
         const balB = (b.receivedCups - b.treatedCups) * COFFEE_PRICE;
@@ -625,6 +834,7 @@
     function renderAll() {
       renderMemberManage();
       renderChips();
+      renderChart();
       renderStats();
       renderCalendar();
       renderHistory();
