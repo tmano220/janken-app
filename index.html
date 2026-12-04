@@ -97,12 +97,19 @@
       cursor: pointer;
     }
     .add-row { display: flex; gap: 8px; }
-    input[type="text"] {
+    input[type="text"],
+    input[type="number"] {
       flex: 1;
+      min-width: 0;
       padding: 10px 12px;
       border: 1px solid var(--border);
       border-radius: 10px;
       font-size: 1rem;
+    }
+    .setting-divider {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 14px 0;
     }
     /* iOS Safariではみ出さない日付入力スタイル */
     input[type="date"] {
@@ -241,11 +248,22 @@
 
   <h1>
     <span>☕ じゃんけん勝敗表</span>
-    <button class="btn-sm" onclick="toggleMemberEdit()">メンバー編集</button>
+    <button class="btn-sm" onclick="toggleMemberEdit()">設定 / メンバー</button>
   </h1>
 
-  <!-- メンバー編集 -->
+  <!-- 設定・メンバー編集 -->
   <div class="card" id="memberCard" style="display:none;">
+    <div class="section-title">
+      <span>1杯あたりの金額（円）</span>
+      <button class="btn-sm" onclick="resetCoffeePrice()">210円に戻す</button>
+    </div>
+    <div class="add-row">
+      <input type="number" id="coffeePriceInput" min="1" step="10" inputmode="numeric" placeholder="例：210" />
+      <button class="btn-sm" style="background:var(--primary);color:#fff;padding:0 16px;font-size:0.9rem;" onclick="updateCoffeePrice()">保存</button>
+    </div>
+
+    <hr class="setting-divider" />
+
     <div class="section-title">メンバーの追加・削除</div>
     <div class="add-row" style="margin-bottom: 12px;">
       <input type="text" id="newMemberInput" placeholder="名前を入力（例：田中）" />
@@ -269,7 +287,7 @@
     <div class="chip-grid" id="participantChips" style="margin-bottom: 18px;"></div>
 
     <div class="section-title">
-      <span>③ 敗者（1人選択・残り全員に190円奢り）</span>
+      <span id="loserSectionTitle">③ 敗者（1人選択・残り全員に210円奢り）</span>
     </div>
     <div class="chip-grid" id="loserChips" style="margin-bottom: 14px;"></div>
 
@@ -331,7 +349,7 @@
   </div>
 
   <script>
-    const COFFEE_PRICE = 190;
+    const DEFAULT_COFFEE_PRICE = 210;
     const LINE_COLORS = [
       '#2563eb', // 青
       '#ef4444', // 赤
@@ -357,6 +375,9 @@
       return `${Number(m)}/${Number(d)}`;
     }
 
+    const savedPrice = Number(localStorage.getItem('jk_coffee_price'));
+    let coffeePrice = savedPrice > 0 ? savedPrice : DEFAULT_COFFEE_PRICE;
+
     let members = JSON.parse(localStorage.getItem('jk_members')) || ['馬目', '古里', '白楽', '清田'];
     let matches = JSON.parse(localStorage.getItem('jk_matches')) || [];
 
@@ -376,6 +397,9 @@
     const dateInput = document.getElementById('matchDateInput');
     dateInput.value = getTodayStr();
 
+    const priceInput = document.getElementById('coffeePriceInput');
+    priceInput.value = coffeePrice;
+
     function setToday() {
       dateInput.value = getTodayStr();
     }
@@ -383,12 +407,34 @@
     function save() {
       localStorage.setItem('jk_members', JSON.stringify(members));
       localStorage.setItem('jk_matches', JSON.stringify(matches));
+      localStorage.setItem('jk_coffee_price', String(coffeePrice));
     }
 
     function toggleMemberEdit() {
       const el = document.getElementById('memberCard');
       el.style.display = el.style.display === 'none' ? 'block' : 'none';
+      priceInput.value = coffeePrice;
       renderMemberManage();
+    }
+
+    function updateCoffeePrice() {
+      const val = Number(priceInput.value);
+      if (!Number.isFinite(val) || val <= 0) {
+        alert('1円以上の正しい金額を入力してください');
+        priceInput.value = coffeePrice;
+        return;
+      }
+      coffeePrice = Math.round(val);
+      priceInput.value = coffeePrice;
+      save();
+      renderAll();
+    }
+
+    function resetCoffeePrice() {
+      coffeePrice = DEFAULT_COFFEE_PRICE;
+      priceInput.value = coffeePrice;
+      save();
+      renderAll();
     }
 
     function addMember() {
@@ -513,6 +559,9 @@
       const pContainer = document.getElementById('participantChips');
       const lContainer = document.getElementById('loserChips');
       const previewEl = document.getElementById('treatPreview');
+      const loserTitleEl = document.getElementById('loserSectionTitle');
+
+      loserTitleEl.textContent = `③ 敗者（1人選択・残り全員に${coffeePrice.toLocaleString()}円奢り）`;
 
       pContainer.innerHTML = members.map(m => {
         const active = selectedParticipants.has(m) ? 'selected-participant' : '';
@@ -533,14 +582,13 @@
       if (valid) {
         const loserName = Array.from(selectedLosers)[0];
         const cups = selectedParticipants.size - 1;
-        const cost = cups * COFFEE_PRICE;
+        const cost = cups * coffeePrice;
         previewEl.innerHTML = `<span class="loser-badge">${loserName}</span> が ${cups}杯（<strong>${cost.toLocaleString()}円</strong>）奢り`;
       } else {
         previewEl.textContent = '参加者（2人以上）と敗者（1人）を選択してください';
       }
     }
 
-    // 滑らかな曲線（Catmull-Rom / 3次ベジェ）のSVGパスを生成
     function createSmoothPath(points) {
       if (points.length === 0) return '';
       if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
@@ -565,7 +613,6 @@
       const legendEl = document.getElementById('chartLegend');
       const containerEl = document.getElementById('balanceChartContainer');
 
-      // 表示対象メンバー（現在のmembers + 過去履歴にいる人）
       const allNames = [...members];
       matches.forEach(m => {
         m.participants.forEach(p => {
@@ -573,7 +620,6 @@
         });
       });
 
-      // 凡例を表示
       legendEl.innerHTML = allNames.map((name, idx) => {
         const color = LINE_COLORS[idx % LINE_COLORS.length];
         return `<div class="legend-item"><span class="legend-dot" style="background:${color};"></span><span>${name}</span></div>`;
@@ -584,10 +630,8 @@
         return;
       }
 
-      // 日付昇順（古い順）にユニークな日付リストを作成
       const uniqueDates = Array.from(new Set(matches.map(m => m.matchDate))).sort();
 
-      // 日付ごとの各メンバーの累計収支を計算
       const cumulative = {};
       allNames.forEach(name => cumulative[name] = 0);
 
@@ -601,9 +645,9 @@
           const treatCups = Math.max(0, match.participants.length - match.losers.length);
           match.participants.forEach(p => {
             if (loserSet.has(p)) {
-              cumulative[p] -= treatCups * COFFEE_PRICE;
+              cumulative[p] -= treatCups * coffeePrice;
             } else {
-              cumulative[p] += COFFEE_PRICE;
+              cumulative[p] += coffeePrice;
             }
           });
         });
@@ -613,7 +657,6 @@
         });
       });
 
-      // Y軸の最小・最大を算出（必ず0を含むようにする）
       let minVal = 0;
       let maxVal = 0;
       allNames.forEach(name => {
@@ -623,8 +666,7 @@
         });
       });
 
-      // 上下に少し余白を持たせる（190円単位または最低±380円幅）
-      const padStep = COFFEE_PRICE;
+      const padStep = coffeePrice;
       minVal = Math.min(-padStep, Math.floor(minVal / padStep) * padStep);
       maxVal = Math.max(padStep, Math.ceil(maxVal / padStep) * padStep);
       const valRange = maxVal - minVal || 1;
@@ -644,7 +686,6 @@
       };
       const getY = (val) => padT + ((maxVal - val) / valRange) * plotH;
 
-      // Y軸目盛り（最大・0・最小、および中間）
       const yTicks = Array.from(new Set([maxVal, Math.round(maxVal / 2), 0, Math.round(minVal / 2), minVal]));
       let gridSvg = '';
       yTicks.forEach(tick => {
@@ -659,7 +700,6 @@
         `;
       });
 
-      // X軸ラベル（日付）
       const maxLabels = 6;
       const step = Math.max(1, Math.ceil(uniqueDates.length / maxLabels));
       let xAxisSvg = '';
@@ -672,7 +712,6 @@
         }
       });
 
-      // 各メンバーの曲線とデータ点
       let linesSvg = '';
       allNames.forEach((name, mIdx) => {
         const color = LINE_COLORS[mIdx % LINE_COLORS.length];
@@ -722,17 +761,17 @@
       });
 
       const list = Object.values(stats).sort((a, b) => {
-        const balA = (a.receivedCups - a.treatedCups) * COFFEE_PRICE;
-        const balB = (b.receivedCups - b.treatedCups) * COFFEE_PRICE;
+        const balA = (a.receivedCups - a.treatedCups) * coffeePrice;
+        const balB = (b.receivedCups - b.treatedCups) * coffeePrice;
         return balB - balA || b.games - a.games;
       });
 
       const totalCups = list.reduce((sum, s) => sum + s.treatedCups, 0);
-      document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦 / 計${totalCups}杯`;
+      document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦 / 計${totalCups}杯（@${coffeePrice.toLocaleString()}円）`;
 
       document.getElementById('statsBody').innerHTML = list.map(s => {
-        const treatedAmount = s.treatedCups * COFFEE_PRICE;
-        const receivedAmount = s.receivedCups * COFFEE_PRICE;
+        const treatedAmount = s.treatedCups * coffeePrice;
+        const receivedAmount = s.receivedCups * coffeePrice;
         const balance = receivedAmount - treatedAmount;
 
         let balClass = 'balance-zero';
@@ -818,7 +857,7 @@
       const listToShow = filterDate ? targetMatches : targetMatches.slice(0, 20);
       container.innerHTML = listToShow.map(m => {
         const cups = Math.max(0, m.participants.length - m.losers.length);
-        const cost = cups * COFFEE_PRICE;
+        const cost = cups * coffeePrice;
         return `
           <div class="history-item">
             <div>
