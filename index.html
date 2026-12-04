@@ -126,7 +126,19 @@
       font-family: inherit;
       background: #fff;
       color: var(--text);
+      margin-bottom: 12px;
+    }
+    .day-price-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       margin-bottom: 18px;
+    }
+    .day-price-label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
     }
     .preview-note {
       font-size: 0.82rem;
@@ -254,7 +266,7 @@
   <!-- 設定・メンバー編集 -->
   <div class="card" id="memberCard" style="display:none;">
     <div class="section-title">
-      <span>1杯あたりの金額（円）</span>
+      <span>デフォルトの1杯の金額（円）</span>
       <button class="btn-sm" onclick="resetCoffeePrice()">210円に戻す</button>
     </div>
     <div class="add-row">
@@ -275,10 +287,15 @@
   <!-- 勝敗入力エリア -->
   <div class="card">
     <div class="section-title">
-      <span>① 対戦日を選択</span>
+      <span>① 対戦日とこの日の金額</span>
       <button class="btn-sm" onclick="setToday()">今日に戻す</button>
     </div>
-    <input type="date" id="matchDateInput" />
+    <input type="date" id="matchDateInput" onchange="handleDateChange()" />
+    <div class="day-price-row">
+      <span class="day-price-label" id="dayPriceLabel">この日の1杯（円）:</span>
+      <input type="number" id="dayPriceInput" min="1" step="10" inputmode="numeric" onchange="applyDayPrice()" />
+      <button class="btn-sm" onclick="clearDayPrice()">基本額に戻す</button>
+    </div>
 
     <div class="section-title">
       <span>② 参加者を選択</span>
@@ -377,6 +394,7 @@
 
     const savedPrice = Number(localStorage.getItem('jk_coffee_price'));
     let coffeePrice = savedPrice > 0 ? savedPrice : DEFAULT_COFFEE_PRICE;
+    let dailyPrices = JSON.parse(localStorage.getItem('jk_daily_prices')) || {};
 
     let members = JSON.parse(localStorage.getItem('jk_members')) || ['馬目', '古里', '白楽', '清田'];
     let matches = JSON.parse(localStorage.getItem('jk_matches')) || [];
@@ -385,6 +403,16 @@
       ...m,
       matchDate: m.matchDate || getTodayStr()
     }));
+
+    function getPriceForDate(dateStr) {
+      const p = Number(dailyPrices[dateStr]);
+      return p > 0 ? p : coffeePrice;
+    }
+
+    function getMatchPrice(match) {
+      if (Number(match.price) > 0) return Number(match.price);
+      return getPriceForDate(match.matchDate);
+    }
 
     let selectedParticipants = new Set(members);
     let selectedLosers = new Set();
@@ -400,14 +428,65 @@
     const priceInput = document.getElementById('coffeePriceInput');
     priceInput.value = coffeePrice;
 
+    const dayPriceInput = document.getElementById('dayPriceInput');
+
+    function syncDayPriceInput() {
+      const d = dateInput.value || getTodayStr();
+      dayPriceInput.value = getPriceForDate(d);
+      document.getElementById('dayPriceLabel').textContent = `${formatDisplayDate(d)} の1杯（円）:`;
+    }
+
+    function handleDateChange() {
+      if (!dateInput.value) dateInput.value = getTodayStr();
+      syncDayPriceInput();
+      renderChips();
+    }
+
+    function applyDayPrice() {
+      const d = dateInput.value || getTodayStr();
+      const val = Number(dayPriceInput.value);
+      if (!Number.isFinite(val) || val <= 0) {
+        alert('1円以上の正しい金額を入力してください');
+        syncDayPriceInput();
+        return;
+      }
+      const rounded = Math.round(val);
+      dailyPrices[d] = rounded;
+      dayPriceInput.value = rounded;
+      matches.forEach(m => {
+        if (m.matchDate === d) m.price = rounded;
+      });
+      save();
+      renderChips();
+      renderChart();
+      renderStats();
+      renderHistory();
+    }
+
+    function clearDayPrice() {
+      const d = dateInput.value || getTodayStr();
+      delete dailyPrices[d];
+      matches.forEach(m => {
+        if (m.matchDate === d) m.price = coffeePrice;
+      });
+      save();
+      syncDayPriceInput();
+      renderChips();
+      renderChart();
+      renderStats();
+      renderHistory();
+    }
+
     function setToday() {
       dateInput.value = getTodayStr();
+      handleDateChange();
     }
 
     function save() {
       localStorage.setItem('jk_members', JSON.stringify(members));
       localStorage.setItem('jk_matches', JSON.stringify(matches));
       localStorage.setItem('jk_coffee_price', String(coffeePrice));
+      localStorage.setItem('jk_daily_prices', JSON.stringify(dailyPrices));
     }
 
     function toggleMemberEdit() {
@@ -427,6 +506,7 @@
       coffeePrice = Math.round(val);
       priceInput.value = coffeePrice;
       save();
+      syncDayPriceInput();
       renderAll();
     }
 
@@ -434,6 +514,7 @@
       coffeePrice = DEFAULT_COFFEE_PRICE;
       priceInput.value = coffeePrice;
       save();
+      syncDayPriceInput();
       renderAll();
     }
 
@@ -490,12 +571,19 @@
     function recordMatch() {
       if (selectedParticipants.size < 2 || selectedLosers.size !== 1) return;
       const chosenDate = dateInput.value || getTodayStr();
+      const inputPrice = Number(dayPriceInput.value);
+      const unitPrice = (Number.isFinite(inputPrice) && inputPrice > 0)
+        ? Math.round(inputPrice)
+        : getPriceForDate(chosenDate);
+
+      dailyPrices[chosenDate] = unitPrice;
       const timeStr = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
 
       matches.unshift({
         id: Date.now(),
         matchDate: chosenDate,
         date: `${formatDisplayDate(chosenDate)} ${timeStr}`,
+        price: unitPrice,
         participants: Array.from(selectedParticipants),
         losers: Array.from(selectedLosers)
       });
@@ -516,8 +604,10 @@
     function clearAllData() {
       if (!confirm('すべての勝敗履歴を削除しますか？')) return;
       matches = [];
+      dailyPrices = {};
       filterDate = null;
       save();
+      syncDayPriceInput();
       renderAll();
     }
 
@@ -537,9 +627,11 @@
       filterDate = (filterDate === dateStr) ? null : dateStr;
       if (filterDate) {
         dateInput.value = filterDate;
+        syncDayPriceInput();
       }
       renderCalendar();
       renderHistory();
+      renderChips();
     }
 
     function clearDateFilter() {
@@ -561,7 +653,12 @@
       const previewEl = document.getElementById('treatPreview');
       const loserTitleEl = document.getElementById('loserSectionTitle');
 
-      loserTitleEl.textContent = `③ 敗者（1人選択・残り全員に${coffeePrice.toLocaleString()}円奢り）`;
+      const d = dateInput.value || getTodayStr();
+      const currentDayPrice = Number(dayPriceInput.value) > 0
+        ? Math.round(Number(dayPriceInput.value))
+        : getPriceForDate(d);
+
+      loserTitleEl.textContent = `③ 敗者（1人選択・残り全員に${currentDayPrice.toLocaleString()}円奢り）`;
 
       pContainer.innerHTML = members.map(m => {
         const active = selectedParticipants.has(m) ? 'selected-participant' : '';
@@ -582,7 +679,7 @@
       if (valid) {
         const loserName = Array.from(selectedLosers)[0];
         const cups = selectedParticipants.size - 1;
-        const cost = cups * coffeePrice;
+        const cost = cups * currentDayPrice;
         previewEl.innerHTML = `<span class="loser-badge">${loserName}</span> が ${cups}杯（<strong>${cost.toLocaleString()}円</strong>）奢り`;
       } else {
         previewEl.textContent = '参加者（2人以上）と敗者（1人）を選択してください';
@@ -641,13 +738,14 @@
       uniqueDates.forEach(dateStr => {
         const dayMatches = matches.filter(m => m.matchDate === dateStr);
         dayMatches.forEach(match => {
+          const unitPrice = getMatchPrice(match);
           const loserSet = new Set(match.losers);
           const treatCups = Math.max(0, match.participants.length - match.losers.length);
           match.participants.forEach(p => {
             if (loserSet.has(p)) {
-              cumulative[p] -= treatCups * coffeePrice;
+              cumulative[p] -= treatCups * unitPrice;
             } else {
-              cumulative[p] += coffeePrice;
+              cumulative[p] += unitPrice;
             }
           });
         });
@@ -742,37 +840,38 @@
 
     function renderStats() {
       const stats = {};
-      members.forEach(m => stats[m] = { name: m, games: 0, treatedCups: 0, receivedCups: 0 });
+      members.forEach(m => stats[m] = { name: m, games: 0, treatedCups: 0, receivedCups: 0, treatedAmount: 0, receivedAmount: 0 });
 
       matches.forEach(match => {
+        const unitPrice = getMatchPrice(match);
         const loserSet = new Set(match.losers);
         const treatCupsPerLoser = Math.max(0, match.participants.length - match.losers.length);
 
         match.participants.forEach(p => {
-          if (!stats[p]) stats[p] = { name: p, games: 0, treatedCups: 0, receivedCups: 0 };
+          if (!stats[p]) stats[p] = { name: p, games: 0, treatedCups: 0, receivedCups: 0, treatedAmount: 0, receivedAmount: 0 };
           stats[p].games++;
 
           if (loserSet.has(p)) {
             stats[p].treatedCups += treatCupsPerLoser;
+            stats[p].treatedAmount += treatCupsPerLoser * unitPrice;
           } else {
             stats[p].receivedCups += 1;
+            stats[p].receivedAmount += unitPrice;
           }
         });
       });
 
       const list = Object.values(stats).sort((a, b) => {
-        const balA = (a.receivedCups - a.treatedCups) * coffeePrice;
-        const balB = (b.receivedCups - b.treatedCups) * coffeePrice;
+        const balA = a.receivedAmount - a.treatedAmount;
+        const balB = b.receivedAmount - b.treatedAmount;
         return balB - balA || b.games - a.games;
       });
 
       const totalCups = list.reduce((sum, s) => sum + s.treatedCups, 0);
-      document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦 / 計${totalCups}杯（@${coffeePrice.toLocaleString()}円）`;
+      document.getElementById('totalMatchesLabel').textContent = `全${matches.length}戦 / 計${totalCups}杯`;
 
       document.getElementById('statsBody').innerHTML = list.map(s => {
-        const treatedAmount = s.treatedCups * coffeePrice;
-        const receivedAmount = s.receivedCups * coffeePrice;
-        const balance = receivedAmount - treatedAmount;
+        const balance = s.receivedAmount - s.treatedAmount;
 
         let balClass = 'balance-zero';
         let balText = '0円';
@@ -788,8 +887,8 @@
           <tr>
             <td>${s.name}</td>
             <td>${s.games}</td>
-            <td class="loser-badge">${treatedAmount.toLocaleString()}円（${s.treatedCups}杯）</td>
-            <td class="winner-badge">${receivedAmount.toLocaleString()}円（${s.receivedCups}杯）</td>
+            <td class="loser-badge">${s.treatedAmount.toLocaleString()}円（${s.treatedCups}杯）</td>
+            <td class="winner-badge">${s.receivedAmount.toLocaleString()}円（${s.receivedCups}杯）</td>
             <td class="${balClass}">${balText}</td>
           </tr>
         `;
@@ -856,13 +955,14 @@
 
       const listToShow = filterDate ? targetMatches : targetMatches.slice(0, 20);
       container.innerHTML = listToShow.map(m => {
+        const unitPrice = getMatchPrice(m);
         const cups = Math.max(0, m.participants.length - m.losers.length);
-        const cost = cups * coffeePrice;
+        const cost = cups * unitPrice;
         return `
           <div class="history-item">
             <div>
               <div style="font-size:0.75rem;color:var(--muted);">${m.date}（参加: ${m.participants.join(', ')}）</div>
-              <div>敗者: <span class="loser-badge">${m.losers.join(', ')}</span>（${cups}杯 / ${cost.toLocaleString()}円）</div>
+              <div>敗者: <span class="loser-badge">${m.losers.join(', ')}</span>（${cups}杯 / ${cost.toLocaleString()}円・@${unitPrice.toLocaleString()}円）</div>
             </div>
             <button class="del-btn" onclick="deleteMatch(${m.id})">削除</button>
           </div>
@@ -879,6 +979,7 @@
       renderHistory();
     }
 
+    syncDayPriceInput();
     renderAll();
   </script>
 </body>
