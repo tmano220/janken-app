@@ -87,6 +87,7 @@
     }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+    .btn-secondary { background: #f1f5f9; color: var(--text); border: 1px solid var(--border); }
     .btn-sm {
       padding: 5px 10px;
       font-size: 0.75rem;
@@ -241,18 +242,73 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
       padding: 10px 0;
       border-bottom: 1px solid var(--border);
       font-size: 0.85rem;
     }
     .history-item:last-child { border-bottom: none; }
+    .history-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .edit-btn {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: var(--primary);
+      font-size: 0.78rem;
+      font-weight: 600;
+      border-radius: 6px;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
     .del-btn {
       background: none;
       border: none;
       color: var(--muted);
-      font-size: 0.85rem;
-      padding: 4px 8px;
+      font-size: 0.8rem;
+      padding: 4px 6px;
       cursor: pointer;
+    }
+
+    /* 履歴編集モーダル */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 1000;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+    .modal-card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 18px;
+      width: 100%;
+      max-width: 520px;
+      max-height: 90vh;
+      overflow-y: auto;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.18);
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      font-weight: 700;
+      font-size: 1rem;
+    }
+    .modal-footer {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
     }
   </style>
 </head>
@@ -365,6 +421,37 @@
     <div id="historyList"></div>
   </div>
 
+  <!-- 履歴編集モーダル -->
+  <div class="modal-backdrop" id="editModal" onclick="if(event.target === this) closeEditModal()">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span>✏️ 記録の編集</span>
+        <button class="btn-sm" onclick="closeEditModal()">閉じる</button>
+      </div>
+
+      <div class="section-title"><span>① 対戦日</span></div>
+      <input type="date" id="editDateInput" />
+
+      <div class="section-title"><span>② 1杯あたりの金額（円）</span></div>
+      <div class="day-price-row">
+        <input type="number" id="editPriceInput" min="1" step="10" inputmode="numeric" oninput="renderEditChips()" />
+      </div>
+
+      <div class="section-title"><span>③ 参加者</span></div>
+      <div class="chip-grid" id="editParticipantChips" style="margin-bottom: 16px;"></div>
+
+      <div class="section-title"><span>④ 敗者（1人選択）</span></div>
+      <div class="chip-grid" id="editLoserChips" style="margin-bottom: 14px;"></div>
+
+      <div class="preview-note" id="editTreatPreview"></div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeEditModal()">キャンセル</button>
+        <button class="btn btn-primary" id="saveEditBtn" onclick="saveEditedMatch()">変更を保存</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const DEFAULT_COFFEE_PRICE = 210;
     const LINE_COLORS = [
@@ -416,6 +503,12 @@
 
     let selectedParticipants = new Set(members);
     let selectedLosers = new Set();
+
+    // 編集モーダル用の状態
+    let editingMatchId = null;
+    let editCandidateMembers = [];
+    let editParticipants = new Set();
+    let editLosers = new Set();
 
     const now = new Date();
     let calYear = now.getFullYear();
@@ -595,7 +688,113 @@
       renderAll();
     }
 
+    function openEditModal(id) {
+      const target = matches.find(m => m.id === id);
+      if (!target) return;
+
+      editingMatchId = id;
+      editCandidateMembers = Array.from(new Set([...members, ...target.participants, ...target.losers]));
+      editParticipants = new Set(target.participants);
+      editLosers = new Set(target.losers);
+
+      document.getElementById('editDateInput').value = target.matchDate || getTodayStr();
+      document.getElementById('editPriceInput').value = getMatchPrice(target);
+
+      renderEditChips();
+      document.getElementById('editModal').classList.add('open');
+    }
+
+    function closeEditModal() {
+      editingMatchId = null;
+      document.getElementById('editModal').classList.remove('open');
+    }
+
+    function toggleEditParticipant(name) {
+      if (editParticipants.has(name)) {
+        editParticipants.delete(name);
+        editLosers.delete(name);
+      } else {
+        editParticipants.add(name);
+      }
+      renderEditChips();
+    }
+
+    function toggleEditLoser(name) {
+      if (!editParticipants.has(name)) return;
+      if (editLosers.has(name)) {
+        editLosers.clear();
+      } else {
+        editLosers = new Set([name]);
+      }
+      renderEditChips();
+    }
+
+    function renderEditChips() {
+      const pContainer = document.getElementById('editParticipantChips');
+      const lContainer = document.getElementById('editLoserChips');
+      const previewEl = document.getElementById('editTreatPreview');
+      const saveBtn = document.getElementById('saveEditBtn');
+
+      pContainer.innerHTML = editCandidateMembers.map(m => {
+        const active = editParticipants.has(m) ? 'selected-participant' : '';
+        return `<div class="chip ${active}" onclick="toggleEditParticipant('${m}')">${m}</div>`;
+      }).join('');
+
+      lContainer.innerHTML = editCandidateMembers.map(m => {
+        const isParticipant = editParticipants.has(m);
+        const isLoser = editLosers.has(m);
+        const cls = !isParticipant ? 'disabled' : (isLoser ? 'selected-loser' : '');
+        return `<div class="chip ${cls}" onclick="toggleEditLoser('${m}')">${m}</div>`;
+      }).join('');
+
+      const priceVal = Number(document.getElementById('editPriceInput').value);
+      const valid = editParticipants.size >= 2 && editLosers.size === 1 && Number.isFinite(priceVal) && priceVal > 0;
+      saveBtn.disabled = !valid;
+
+      if (valid) {
+        const loserName = Array.from(editLosers)[0];
+        const cups = editParticipants.size - 1;
+        const cost = cups * Math.round(priceVal);
+        previewEl.innerHTML = `<span class="loser-badge">${loserName}</span> が ${cups}杯（<strong>${cost.toLocaleString()}円</strong>）奢り`;
+      } else {
+        previewEl.textContent = '参加者（2人以上）・敗者（1人）・正しい金額を指定してください';
+      }
+    }
+
+    function saveEditedMatch() {
+      if (editingMatchId === null) return;
+      const idx = matches.findIndex(m => m.id === editingMatchId);
+      if (idx === -1) return;
+
+      const newDate = document.getElementById('editDateInput').value || matches[idx].matchDate;
+      const rawPrice = Number(document.getElementById('editPriceInput').value);
+      if (!Number.isFinite(rawPrice) || rawPrice <= 0) return;
+      if (editParticipants.size < 2 || editLosers.size !== 1) return;
+
+      const newPrice = Math.round(rawPrice);
+      const oldDisplay = matches[idx].date || '';
+      const timePart = oldDisplay.includes(' ') ? oldDisplay.split(' ')[1] : '';
+      const newDisplayDate = timePart ? `${formatDisplayDate(newDate)} ${timePart}` : formatDisplayDate(newDate);
+
+      matches[idx] = {
+        ...matches[idx],
+        matchDate: newDate,
+        date: newDisplayDate,
+        price: newPrice,
+        participants: Array.from(editParticipants),
+        losers: Array.from(editLosers)
+      };
+
+      matches.sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.id - a.id);
+
+      closeEditModal();
+      save();
+      syncDayPriceInput();
+      renderAll();
+    }
+
     function deleteMatch(id) {
+      if (!confirm('この対戦記録を削除しますか？')) return;
       matches = matches.filter(m => m.id !== id);
       save();
       renderAll();
@@ -964,7 +1163,10 @@
               <div style="font-size:0.75rem;color:var(--muted);">${m.date}（参加: ${m.participants.join(', ')}）</div>
               <div>敗者: <span class="loser-badge">${m.losers.join(', ')}</span>（${cups}杯 / ${cost.toLocaleString()}円・@${unitPrice.toLocaleString()}円）</div>
             </div>
-            <button class="del-btn" onclick="deleteMatch(${m.id})">削除</button>
+            <div class="history-actions">
+              <button class="edit-btn" onclick="openEditModal(${m.id})">編集</button>
+              <button class="del-btn" onclick="deleteMatch(${m.id})">削除</button>
+            </div>
           </div>
         `;
       }).join('');
