@@ -178,9 +178,13 @@
       display: block;
     }
 
-    table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
-    th, td { padding: 10px 3px; text-align: center; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    th { color: var(--muted); font-size: 0.68rem; font-weight: 700; }
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.72rem; }
+    th, td { padding: 10px 2px; text-align: center; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-size: 0.65rem; font-weight: 700; }
     td:first-child, th:first-child { text-align: left; font-weight: 700; padding-left: 2px; }
     td:last-child, th:last-child { text-align: right; padding-right: 2px; }
     .loser-badge { color: var(--danger); font-weight: 700; }
@@ -384,18 +388,21 @@
       <span>📊 成績一覧（収支順）</span>
       <span id="totalMatchesLabel">全0戦</span>
     </div>
-    <table>
-      <thead>
-        <tr>
-          <th>名前</th>
-          <th>参加</th>
-          <th>奢った金額</th>
-          <th>奢られた金額</th>
-          <th>収支</th>
-        </tr>
-      </thead>
-      <tbody id="statsBody"></tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>名前</th>
+            <th>参加</th>
+            <th>奢った金額</th>
+            <th>奢られた金額</th>
+            <th>収支</th>
+            <th>回収率</th>
+          </tr>
+        </thead>
+        <tbody id="statsBody"></tbody>
+      </table>
+    </div>
   </div>
 
   <!-- カレンダー -->
@@ -1082,6 +1089,21 @@
           balText = `${balance.toLocaleString()}円`;
         }
 
+        let rateClass = 'balance-zero';
+        let rateText = '-';
+        if (s.treatedAmount > 0) {
+          const rate = (s.receivedAmount / s.treatedAmount) * 100;
+          rateText = `${rate.toFixed(1)}%`;
+          if (rate >= 100) {
+            rateClass = 'balance-plus';
+          } else {
+            rateClass = 'balance-minus';
+          }
+        } else if (s.receivedAmount > 0) {
+          rateClass = 'balance-plus';
+          rateText = '∞%';
+        }
+
         return `
           <tr>
             <td>${s.name}</td>
@@ -1089,6 +1111,7 @@
             <td class="loser-badge">${s.treatedAmount.toLocaleString()}円（${s.treatedCups}杯）</td>
             <td class="winner-badge">${s.receivedAmount.toLocaleString()}円（${s.receivedCups}杯）</td>
             <td class="${balClass}">${balText}</td>
+            <td class="${rateClass}">${rateText}</td>
           </tr>
         `;
       }).join('');
@@ -1186,3 +1209,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
